@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { useChartIn } from "./motion";
 import { useMedia } from "./ui";
 
-export interface Series { key: string; label: string; color: string; values: number[] }
+export interface Series { key: string; label: string; color: string; values: number[]; dash?: boolean }
 
 export function Legend({ items }: { items: { label: string; color: string; value?: string }[] }) {
   return (
@@ -89,27 +89,70 @@ export function PairedBars({ rows, a, b, label }: { rows: { label: string; a: nu
   );
 }
 
-/** Lines over time, for rates and trends. */
-export function Lines({ series, labels, label, suffix = "", max: fixed }: { series: Series[]; labels: string[]; label: string; suffix?: string; max?: number }) {
+/** Lines over time, for rates and trends. Optional floor, dashed series for a comparison period, and vertical event marks. */
+export function Lines({ series, labels, label, suffix = "", max: fixed, min = 0, marks = [], height = 200, fmt }: {
+  series: Series[]; labels: string[]; label: string; suffix?: string; max?: number; min?: number; marks?: { i: number; label: string }[]; height?: number; fmt?: (v: number) => string;
+}) {
   const phone = useMedia("(max-width: 640px)");
   const ref = useRef<SVGSVGElement | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
   useChartIn(ref, series.map((s) => s.values.join()).join("|"));
-  const W = phone ? 360 : 680, H = 200, L = 38, R = 10, T = 12, B = 26;
+  const W = phone ? 360 : 680, H = height, L = 40, R = 12, T = 18, B = 26;
   const max = fixed ?? niceMax(Math.max(...series.flatMap((s) => s.values)));
-  const x = (i: number) => L + (i * (W - L - R)) / (labels.length - 1);
-  const y = (v: number) => T + (1 - v / max) * (H - T - B);
-  const step = labels.length > 10 ? (phone ? 4 : 2) : 1;
+  const x = (i: number) => L + (i * (W - L - R)) / Math.max(1, labels.length - 1);
+  const y = (v: number) => T + (1 - (v - min) / (max - min || 1)) * (H - T - B);
+  const step = labels.length > 20 ? (phone ? 6 : 3) : labels.length > 10 ? (phone ? 4 : 2) : 1;
+  const f = fmt ?? ((v: number) => `${+v.toFixed(1)}${suffix}`);
   return (
     <div className="chartbox">
-      <svg ref={ref} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
-        {[0, max / 2, max].map((tk) => <g key={tk}><line x1={L} x2={W - R} y1={y(tk)} y2={y(tk)} className="grid" /><text x={L - 8} y={y(tk) + 4} textAnchor="end" className="tick">{tk}{suffix}</text></g>)}
+      <svg ref={ref} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} onMouseLeave={() => setHover(null)}
+        onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); const px = ((e.clientX - r.left) / r.width) * W; setHover(Math.max(0, Math.min(labels.length - 1, Math.round(((px - L) / (W - L - R)) * (labels.length - 1))))); }}>
+        {[min, (min + max) / 2, max].map((tk) => <g key={tk}><line x1={L} x2={W - R} y1={y(tk)} y2={y(tk)} className="grid" /><text x={L - 8} y={y(tk) + 4} textAnchor="end" className="tick">{+tk.toFixed(1)}{suffix}</text></g>)}
+        {marks.map((m) => (
+          <g key={m.label}><line x1={x(m.i)} x2={x(m.i)} y1={T - 4} y2={H - B} stroke="var(--neg)" strokeDasharray="2 3" strokeWidth={1.2} opacity={0.7} />
+            <text x={x(m.i) + (m.i > labels.length * 0.7 ? -4 : 4)} y={T + 6} textAnchor={m.i > labels.length * 0.7 ? "end" : "start"} className="tick" fill="var(--neg)" style={{ fill: "var(--neg)" }}>{phone ? "" : m.label}</text></g>
+        ))}
         {series.map((s) => (
           <g key={s.key}>
-            <polyline data-line points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(" ")} fill="none" stroke={s.color} strokeWidth={2.2} strokeLinejoin="round" strokeLinecap="round" />
-            <circle cx={x(s.values.length - 1)} cy={y(s.values[s.values.length - 1])} r={3.5} fill={s.color} />
+            <polyline data-line points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(" ")} fill="none" stroke={s.color} strokeWidth={s.dash ? 1.8 : 2.2} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={s.dash ? "5 4" : undefined} opacity={s.dash ? 0.8 : 1} />
+            {!s.dash && <circle cx={x(s.values.length - 1)} cy={y(s.values[s.values.length - 1])} r={3.5} fill={s.color} />}
+            {hover !== null && <circle cx={x(hover)} cy={y(s.values[hover])} r={3.5} fill="#fff" stroke={s.color} strokeWidth={2} />}
           </g>
         ))}
-        {labels.map((lb, i) => i % step === 0 || i === labels.length - 1 ? <text key={lb} x={x(i)} y={H - 8} textAnchor={i === 0 ? "start" : i === labels.length - 1 ? "end" : "middle"} className="tick">{lb}</text> : null)}
+        {labels.map((lb, i) => (i % step === 0 && (labels.length - 1 - i >= step || i === labels.length - 1)) || i === labels.length - 1 ? <text key={`${lb}${i}`} x={x(i)} y={H - 8} textAnchor={i === 0 ? "start" : i === labels.length - 1 ? "end" : "middle"} className="tick">{lb}</text> : null)}
+      </svg>
+      {hover !== null && (
+        <div className="tip" style={{ left: `${(x(hover) / W) * 100}%` }}>
+          <b>{labels[hover]}</b>
+          {series.map((s) => <span key={s.key}><i style={{ background: s.color }} />{s.label}<em>{f(s.values[hover])}</em></span>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Single-series vertical columns, for distributions. A bar can take its own colour. */
+export function Columns({ values, labels, label, color = "var(--primary)", colors, fmt = String, height = 190 }: { values: number[]; labels: string[]; label: string; color?: string; colors?: string[]; fmt?: (v: number) => string; height?: number }) {
+  const ref = useRef<SVGSVGElement | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  useChartIn(ref, values.join());
+  const phone = useMedia("(max-width: 640px)");
+  const W = phone ? 360 : 680, H = height, L = 34, R = 6, T = 18, B = 26;
+  const max = niceMax(Math.max(...values));
+  const bw = (W - L - R) / values.length;
+  const y = (v: number) => T + (1 - v / max) * (H - T - B);
+  return (
+    <div className="chartbox">
+      <svg ref={ref} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} onMouseLeave={() => setHover(null)}>
+        {[0, max / 2, max].map((tk) => <g key={tk}><line x1={L} x2={W - R} y1={y(tk)} y2={y(tk)} className="grid" /><text x={L - 8} y={y(tk) + 4} textAnchor="end" className="tick">{tk}</text></g>)}
+        {values.map((v, i) => (
+          <g key={i} onMouseEnter={() => setHover(i)} opacity={hover === null || hover === i ? 1 : 0.55}>
+            <rect x={L + i * bw} y={T} width={bw} height={H - T - B} fill="transparent" />
+            <rect data-bar x={L + i * bw + bw * 0.16} y={y(v)} width={bw * 0.68} height={Math.max(0, H - B - y(v))} rx={3} fill={colors?.[i] ?? color}><title>{`${labels[i]}: ${fmt(v)}`}</title></rect>
+            <text x={L + i * bw + bw / 2} y={y(v) - 5} textAnchor="middle" className="tick" style={{ fill: "var(--ink-2)", fontWeight: 600 }}>{fmt(v)}</text>
+            <text x={L + i * bw + bw / 2} y={H - 8} textAnchor="middle" className="tick">{labels[i]}</text>
+          </g>
+        ))}
       </svg>
     </div>
   );

@@ -23,7 +23,7 @@ export type AgentKind = "email" | "chat" | "social" | "voice";
 export const agentKind = (c: Channel): AgentKind =>
   c === "email" ? "email" : c === "chat" ? "chat" : c === "voice" || c === "hotline" ? "voice" : "social";
 
-export type Status = "New" | "Open" | "Waiting on customer" | "Waiting on unit" | "Resolved";
+export type Status = "New" | "Open" | "Waiting on customer" | "Waiting on unit" | "Waiting on outside party" | "Resolved";
 export type Priority = "normal" | "high" | "urgent";
 export type Tone = "Calm" | "Worried" | "Frustrated" | "Angry" | "Grateful";
 
@@ -130,7 +130,8 @@ export interface CaseT {
   stage: number; aiWorking?: boolean; handledByAI?: boolean; manual?: boolean; repeat?: boolean; fraud?: boolean; callbackAt?: string;
   tone: Tone; language: string; crmSyncMin: number; attachments: Attachment[]; dupOf?: string; verified?: string;
   summary: { issue: string; steps: string; next: string }; messages: Message[]; draft?: Draft; checks: string[];
-  resolution?: { note: string; root: string; notified: boolean; at: number };
+  resolution?: { note: string; root: string; notified: boolean; at: number; confirm?: "waiting" | "confirmed" | "quiet"; csat?: number };
+  referral?: { party: string; ref: string; expected: number; sent: number };
 }
 let mid = 0;
 const m = (from: Message["from"], who: string, channel: Channel, at: string, text: string, extra: Partial<Message> = {}): Message =>
@@ -140,7 +141,7 @@ export const CASES: CaseT[] = [
   {
     id: "LB-2611-0409", subject: "Transaction of ₱12,400 I did not make", customerId: "c1", channel: "messenger", category: "Fraud and disputes", unit: "Cards",
     priority: "urgent", status: "Waiting on unit", assignee: "ana", opened: t("2026-11-21T16:20"), due: t("2026-11-23T12:30"), unread: true, stage: 5, fraud: true,
-    tone: "Worried", language: "English", crmSyncMin: 2, attachments: [], verified: "Two approved questions in private message",
+    tone: "Worried", language: "English", crmSyncMin: 2, attachments: [{ name: "Card statement, Nov 2026.pdf", size: "214 KB" }, { name: "Screenshot of the charge.png", size: "1.2 MB" }, { name: "Merchant email receipt.pdf", size: "88 KB" }], verified: "Two approved questions in private message",
     summary: { issue: "Maria reports a ₱12,400 card charge from an online shop she did not make. She travels tomorrow and wants an answer first.",
       steps: "Moved to private message, verified identity with two questions, blocked the card at 16:34, applied the fraud lane and sent the dispute to Cards.",
       next: "Ask Cards for the merchant details, then tell Maria the card stays blocked and give her a time." },
@@ -244,16 +245,18 @@ export const CASES: CaseT[] = [
   },
   {
     id: "LB-2611-0415", subject: "InstaPay transfer to GCash debited but not received", customerId: "c4", channel: "email", category: "Transfers and payments", unit: "Digital Banking",
-    priority: "high", status: "Waiting on customer", assignee: "carlo", opened: t("2026-11-22T20:30"), due: t("2026-11-24T20:30"), unread: false, stage: 6,
-    tone: "Worried", language: "English", crmSyncMin: 5, attachments: [], verified: "Registered mobile and date of birth",
+    priority: "high", status: "Waiting on outside party", assignee: "carlo", opened: t("2026-11-22T20:30"), due: t("2026-11-24T20:30"), unread: false, stage: 6,
+    tone: "Worried", language: "English", crmSyncMin: 5, attachments: [{ name: "InstaPay confirmation.png", size: "640 KB" }], referral: { party: "InstaPay and PESONet operator", ref: "IP-88217", expected: t("2026-11-25T12:00"), sent: t("2026-11-23T09:30") }, verified: "Registered mobile and date of birth",
     summary: { issue: "Ramon sent ₱5,000 by InstaPay to a GCash wallet on 22 Nov. The amount left his account but has not reached the wallet.",
-      steps: "Confirmed the debit on the account. Asked for the transaction reference number and a screenshot of the confirmation.",
-      next: "Trace the transfer with the reference, then credit it back or confirm delivery." },
-    checks: ["Debit of ₱5,000 confirmed on 22 Nov", "Reference number requested", "Not yet traced with the receiving wallet"],
+      steps: "Confirmed the debit on the account. Got the reference and screenshot from Ramon. Sent a trace request to the InstaPay operator, reference IP-88217.",
+      next: "Wait for the operator's answer, expected 25 Nov at noon. Then credit it back or confirm delivery." },
+    checks: ["Debit of ₱5,000 confirmed on 22 Nov", "Reference number and screenshot received", "Trace request sent to the operator, IP-88217"],
     messages: [
       m("customer", "Ramon Bautista", "email", "2026-11-22T20:30", "Good evening. I sent ₱5,000 to my sister's GCash wallet through InstaPay on the mobile app this afternoon. The amount was deducted from my savings account but she has not received it. Please help."),
       m("agent", "Email agent", "email", "2026-11-22T20:32", "Thank you, Mr Bautista. We received your email and opened case LB-2611-0415. We will update you within 2 banking days.", { delivery: "Delivered" }),
       m("staff", "Carlo Mendoza", "email", "2026-11-23T08:05", "Good morning Mr Bautista. Please reply with the transaction reference number and a screenshot of the confirmation so we can trace the transfer.", { delivery: "Delivered" }),
+      m("customer", "Ramon Bautista", "email", "2026-11-23T09:10", "Reference is IP-20261122-77412. Screenshot attached. Thank you."),
+      m("staff", "Carlo Mendoza", "email", "2026-11-23T09:32", "Thank you. We sent a trace request to the InstaPay operator today. We expect their answer by 25 Nov at noon and will write to you here.", { delivery: "Delivered" }),
     ],
   },
   {
@@ -358,7 +361,7 @@ export const CASES: CaseT[] = [
       m("staff", "Carlo Mendoza", "email", "2026-11-21T10:10", "Attached is your statement for 2025. Please tell us if you need anything else.", { delivery: "Read" }),
       m("customer", "Cristina Lim", "email", "2026-11-21T11:00", "Received, thank you."),
     ],
-    resolution: { note: "Statement sent and receipt confirmed.", root: "Customer query", notified: true, at: t("2026-11-21T11:05") },
+    resolution: { note: "Statement sent and receipt confirmed.", root: "Customer query", notified: true, confirm: "confirmed", csat: 5, at: t("2026-11-21T11:05") },
   },
   {
     id: "LB-2611-0395", subject: "Saturday branch hours in Angeles", customerId: "c3", channel: "chat", category: "Branch information", unit: "Customer care",
@@ -370,7 +373,7 @@ export const CASES: CaseT[] = [
       m("customer", "Elena Dela Cruz", "chat", "2026-11-22T10:05", "Is the Angeles branch open on Saturday?"),
       m("agent", "Chat agent", "chat", "2026-11-22T10:05", "Yes. The Angeles branch is open on Saturday from 09:00 to 12:00.", { delivery: "Read" }),
     ],
-    resolution: { note: "Answered by the chat agent.", root: "Customer query", notified: true, at: t("2026-11-22T10:06") },
+    resolution: { note: "Answered by the chat agent.", root: "Customer query", notified: true, confirm: "confirmed", csat: 5, at: t("2026-11-22T10:06") },
   },
   {
     id: "LB-2611-0396", subject: "Where to download the mobile app", customerId: "c6", channel: "email", category: "Digital banking", unit: "Digital Banking",
@@ -382,7 +385,7 @@ export const CASES: CaseT[] = [
       m("customer", "Antonio Garcia", "email", "2026-11-21T15:20", "Where can I download your mobile app?"),
       m("agent", "Email agent", "email", "2026-11-21T15:21", "You can download the Land Bank app from the App Store and Google Play. Search for the Land Bank app and look for the green logo.", { delivery: "Read" }),
     ],
-    resolution: { note: "Answered by the email agent.", root: "Customer query", notified: true, at: t("2026-11-21T15:22") },
+    resolution: { note: "Answered by the email agent.", root: "Customer query", notified: true, confirm: "confirmed", csat: 4, at: t("2026-11-21T15:22") },
   },
   {
     id: "LB-2611-0397", subject: "Interest rate on a 12-month time deposit", customerId: "c5", channel: "voice", category: "Deposits", unit: "Deposits",
@@ -397,7 +400,7 @@ export const CASES: CaseT[] = [
           { who: "Executive", t: "0:12", text: "The current rate is 3.75 percent a year for 12 months, paid at maturity." },
         ], summary: "Asked for the 12-month rate. The agent gave 3.75 percent." } }),
     ],
-    resolution: { note: "Answered by the voice agent.", root: "Customer query", notified: true, at: t("2026-11-20T11:42") },
+    resolution: { note: "Answered by the voice agent.", root: "Customer query", notified: true, confirm: "confirmed", csat: 4, at: t("2026-11-20T11:42") },
   },
 ];
 export const caseById = (id: string) => CASES.find((c) => c.id === id)!;
@@ -411,6 +414,7 @@ export function turnOf(c: CaseT): { label: string; tone: TurnTone } {
   if (c.draft && c.assignee === "ana") return { label: "Approve draft", tone: "pri" };
   if (c.status === "Waiting on customer") return { label: "Waiting on customer", tone: "" };
   if (c.status === "Waiting on unit") return { label: `With ${c.unit} unit`, tone: "" };
+  if (c.status === "Waiting on outside party") return { label: `With ${c.referral?.party ?? "an outside party"}`, tone: "" };
   if (!c.assignee) return { label: "Needs an owner", tone: "warn" };
   if (c.assignee === "ana") return { label: "With you", tone: "" };
   return { label: `With ${firstName(staffName(c.assignee))}`, tone: "" };
@@ -565,9 +569,10 @@ export const VOLUME = [
 ];
 export const TOTAL_VOLUME = VOLUME.reduce((s, v) => s + v.value, 0);
 export const UNIT_SLA = [
-  { unit: "Deposits", within: 94, cases: 396 }, { unit: "Loans", within: 91, cases: 310 },
-  { unit: "Remittance", within: 90, cases: 188 }, { unit: "Digital Banking", within: 88, cases: 402 },
-  { unit: "Cards", within: 83, cases: 246 },
+  { unit: "Deposits", within: 94, cases: 236 }, { unit: "Loans", within: 91, cases: 160 },
+  { unit: "Customer care", within: 95, cases: 39 }, { unit: "Remittance", within: 90, cases: 84 },
+  { unit: "Digital Banking", within: 88, cases: 627 }, { unit: "Fraud", within: 86, cases: 64 },
+  { unit: "Cards", within: 83, cases: 332 },
 ];
 console.assert(UNIT_SLA.reduce((s, u) => s + u.cases, 0) === TOTAL_VOLUME, "unit cases must equal volume");
 const raw = [38,52,61,57,49,22,18,44,55,63,59,51,24,19,47,58,66,61,54,26,21,49,60,67,62,55,25,20,48,57];

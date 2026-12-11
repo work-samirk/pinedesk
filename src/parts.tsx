@@ -2,7 +2,7 @@ import { ReactNode, useState } from "react";
 import { dueLabel, fmtDur, type CallT, type CaseT, type Priority, type Status } from "./data";
 import { Icon, Pill } from "./ui";
 
-export const statusTone = (s: Status) => (s === "Resolved" ? "pos" : s === "New" ? "warn" : s === "Waiting on customer" ? "" : "pri");
+export const statusTone = (s: Status) => (s === "Resolved" ? "pos" : s === "New" ? "warn" : s === "Waiting on customer" || s === "Waiting on outside party" ? "" : "pri");
 export function StatusPill({ status }: { status: Status }) {
   return <Pill tone={statusTone(status)}>{status}</Pill>;
 }

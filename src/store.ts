@@ -15,7 +15,8 @@ export interface Store {
   send: (id: string, text: string, fromDraft: boolean) => void;
   discard: (id: string) => void; regenerate: (id: string) => void;
   setStatus: (id: string, s: Status) => void; assign: (id: string, who: string | null) => void;
-  endorse: (id: string, unit: string) => void; resolve: (id: string, note: string, root: string, notified: boolean) => void;
+  endorse: (id: string, unit: string) => void; resolve: (id: string, note: string, root: string, notified: boolean, confirm: "waiting" | "confirmed" | "quiet") => void;
+  confirmClose: (id: string) => void; refer: (id: string, party: string) => void; referralDone: (id: string) => void;
   reopen: (id: string) => void; refreshCrm: (id: string) => void; decideDup: (id: string, join: boolean) => void;
   addNote: (customerId: string, text: string, pinned: boolean, caseId?: string) => void;
   editNote: (id: string, text: string) => void; deleteNote: (id: string) => void; pinNote: (id: string) => void;

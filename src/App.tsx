@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CASES, CUSTOMERS, EXTENSIONS, ME, NOTES, TIME_ENTRIES, customer, type CaseT, type Extension, type Note, type Status, type TimeEntry } from "./data";
 import { Customers } from "./customer";
 import { Inbox } from "./inbox";
-import { Agents, Approvals, Reports, Settings, Team } from "./manage";
+import { Agents, Approvals, Settings, Team } from "./manage";
+import { Insights } from "./insights";
+import { Integrations } from "./integrations";
 import { animateRail, usePageEnter } from "./motion";
 import { NewCase } from "./newcase";
 import { Overview } from "./overview";
@@ -12,14 +14,15 @@ import { isOpen, type CallState, type Store } from "./store";
 import { Avatar, Icon, Toast } from "./ui";
 
 const NAV = [
-  { group: "Work", items: [["overview", "Overview", "home"], ["inbox", "Cases", "inbox"], ["social", "Social sentiment", "pulse"], ["customers", "Customers", "users"], ["approvals", "Approvals", "approve"]] },
-  { group: "Manage", items: [["team", "Team and deadlines", "clock"], ["reports", "Reports", "chart"], ["agents", "AI agents", "bot"], ["settings", "Settings", "sliders"]] },
+  { group: "Work", items: [["overview", "Home", "home"], ["inbox", "Cases", "inbox"], ["social", "Social sentiment", "pulse"], ["customers", "Customers", "users"], ["approvals", "Approvals", "approve"]] },
+  { group: "Manage", items: [["team", "Team and deadlines", "clock"], ["insights", "Insights", "chart"], ["integrations", "Integrations", "plug"], ["agents", "AI agents", "bot"], ["settings", "Settings", "sliders"]] },
 ] as const;
-const TITLES: Record<string, string> = { overview: "Overview", inbox: "Cases", social: "Social sentiment", customers: "Customers", approvals: "Approvals", team: "Team and deadlines", reports: "Reports", agents: "AI agents", settings: "Settings" };
+const TITLES: Record<string, string> = { overview: "Home", inbox: "Cases", social: "Social sentiment", customers: "Customers", approvals: "Approvals", team: "Team and deadlines", insights: "Insights", integrations: "Integrations", agents: "AI agents", settings: "Settings" };
 
 function parse(): { screen: string; id: string | null; extra: string | null } {
   const [, screen, id, extra] = window.location.hash.replace(/^#/, "").split("/");
-  return { screen: TITLES[screen] ? screen : "overview", id: id ?? null, extra: extra ?? null };
+  const sc = screen === "reports" ? "insights" : screen;
+  return { screen: TITLES[sc] ? sc : "overview", id: id ?? null, extra: extra ?? null };
 }
 
 export default function App() {
@@ -73,10 +76,22 @@ export default function App() {
     setStatus: (id, st: Status) => { patch(id, (c) => ({ ...c, status: st, unread: false })); log(id, `Status changed to ${st}`); },
     assign: (id, who) => { patch(id, (c) => ({ ...c, assignee: who, unread: false })); log(id, who ? `Assigned to ${STAFFN(who)}` : "Unassigned"); },
     endorse: (id, unit) => { patch(id, (c) => ({ ...c, unit, status: "Waiting on unit", stage: 6 })); log(id, `Endorsed to the ${unit} unit`); toast(`Endorsed to ${unit}`); },
-    resolve: (id, n, root, notified) => {
-      patch(id, (c) => ({ ...c, status: "Resolved", stage: 9, draft: undefined, resolution: { note: n, root, notified, at: stamp() } }));
-      log(id, `Resolved. Root cause: ${root}`); toast("Case resolved");
+    resolve: (id, n, root, notified, confirm) => {
+      patch(id, (c) => ({ ...c, status: "Resolved", stage: 9, draft: undefined, referral: undefined, resolution: { note: n, root, notified, confirm, at: stamp() } }));
+      log(id, `Resolved. Root cause: ${root}`);
+      log(id, confirm === "confirmed" ? "Customer confirmed the outcome. Satisfaction survey sent by SMS" : confirm === "waiting" ? "Asked the customer to confirm. The case closes by itself after 3 quiet days" : "Closes by itself after 3 quiet days");
+      toast(confirm === "confirmed" ? "Case closed. Survey sent" : "Resolved. Waiting for the customer to confirm");
     },
+    confirmClose: (id) => {
+      patch(id, (c) => (c.resolution ? { ...c, resolution: { ...c.resolution, confirm: "confirmed" } } : c));
+      log(id, "Customer confirmed the outcome. Satisfaction survey sent by SMS"); toast("Customer confirmed. Survey sent");
+    },
+    refer: (id, party) => {
+      const ref = `RF-${String(nextId()).padStart(5, "0")}`;
+      patch(id, (c) => ({ ...c, status: "Waiting on outside party", stage: 6, draft: undefined, referral: { party, ref, expected: stamp() + 2 * 86400000, sent: stamp() } }));
+      log(id, `Referred to ${party}, their reference ${ref}`); toast(`Referred to ${party}. The customer is told when to expect an answer`);
+    },
+    referralDone: (id) => { patch(id, (c) => ({ ...c, status: "Open", stage: 6, referral: undefined })); log(id, "Outside party answered. Case is back with the owner"); toast("Case is back with the owner"); },
     reopen: (id) => { patch(id, (c) => ({ ...c, status: "Open", stage: 6, resolution: undefined, handledByAI: false })); log(id, "Case reopened"); toast("Case reopened"); },
     refreshCrm: (id) => { patch(id, (c) => ({ ...c, crmSyncMin: 0 })); log(id, "Bank data refreshed"); toast("Bank data refreshed"); },
     decideDup: (id, join) => {
@@ -177,7 +192,8 @@ export default function App() {
       case "customers": return <Customers s={store} selected={route.id} from={route.extra} />;
       case "approvals": return <Approvals s={store} />;
       case "team": return <Team s={store} />;
-      case "reports": return <Reports />;
+      case "insights": return <Insights s={store} slug={route.id} />;
+      case "integrations": return <Integrations s={store} />;
       case "agents": return <Agents s={store} />;
       case "settings": return <Settings s={store} />;
       case "inbox": return <Inbox s={store} selected={route.id} />;
@@ -240,12 +256,12 @@ export default function App() {
                 <Icon n={ic} s={20} /><span>{l}</span>{counts[k] ? <span className="badge">{counts[k]}</span> : null}
               </button>
             ))}
-            <button aria-current={["customers", "team", "reports", "agents", "settings"].includes(route.screen) ? "page" : undefined} onClick={() => setMore(true)}><Icon n="more" s={20} /><span>More</span></button>
+            <button aria-current={["customers", "team", "insights", "integrations", "agents", "settings"].includes(route.screen) ? "page" : undefined} onClick={() => setMore(true)}><Icon n="more" s={20} /><span>More</span></button>
           </nav>
           {more && (
             <div className="sheet-more" onClick={() => setMore(false)} onKeyDown={(e) => { if (e.key === "Escape") setMore(false); }}>
               <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="More">
-                {([["customers", "Customers", "users"], ["team", "Team and deadlines", "clock"], ["reports", "Reports", "chart"], ["agents", "AI agents", "bot"], ["settings", "Settings", "sliders"]] as const).map(([k, l, ic]) => (
+                {([["customers", "Customers", "users"], ["team", "Team and deadlines", "clock"], ["insights", "Insights", "chart"], ["integrations", "Integrations", "plug"], ["agents", "AI agents", "bot"], ["settings", "Settings", "sliders"]] as const).map(([k, l, ic]) => (
                   <button key={k} onClick={() => go(`/${k}`)}><Icon n={ic} s={20} />{l}</button>
                 ))}
               </div>

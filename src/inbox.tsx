@@ -7,12 +7,14 @@ import { Due, PriorityPill, StatusPill, CallBox } from "./parts";
 import { isOpen, type Store } from "./store";
 import { Sheet } from "./sheet";
 import { Avatar, Chan, Empty, Icon, MenuItem, Pill, Popover, useMedia } from "./ui";
+import { KnowledgePanel } from "./knowledge";
+import { OUTSIDE_PARTIES, SYNC_FAIL_IDS, TEMPLATES, crmRef, incidentOf } from "./more-data";
 
 // ---------------------------------------------------------------- views
-const VIEWS = ["Mine", "Unassigned", "At risk", "Needs my approval", "Waiting on customer", "Waiting on unit", "Repeat contacts", "Fraud and distress", "All open", "Resolved", "Handled by AI"] as const;
+const VIEWS = ["Mine", "Unassigned", "At risk", "Needs my approval", "Waiting on customer", "Waiting on unit", "Waiting on outside party", "Repeat contacts", "Fraud and distress", "All open", "Resolved", "Handled by AI"] as const;
 type View = (typeof VIEWS)[number];
 const QUICK: View[] = ["Mine", "Unassigned", "All open"];
-const MORE_VIEWS: View[] = ["At risk", "Needs my approval", "Fraud and distress", "Waiting on customer", "Waiting on unit", "Repeat contacts", "Resolved", "Handled by AI"];
+const MORE_VIEWS: View[] = ["At risk", "Needs my approval", "Fraud and distress", "Waiting on customer", "Waiting on unit", "Waiting on outside party", "Repeat contacts", "Resolved", "Handled by AI"];
 const UNITS = ["Cards", "Loans", "Deposits", "Digital Banking", "Fraud", "Customer care"];
 const LINK_VIEW: Record<string, View> = { "~approve": "Needs my approval", "~risk": "At risk", "~mine": "Mine", "~unassigned": "Unassigned" };
 const bucket = (c: CaseT) => (c.status === "Resolved" ? "Closed" : dueLabel(c.due).tone === "breach" ? "Overdue" : dueLabel(c.due).tone === "risk" ? "Due in the next 4 hours" : "Later");
@@ -25,6 +27,7 @@ const inView = (c: CaseT, v: View): boolean => {
     case "Needs my approval": return isOpen(c) && !!c.draft && c.assignee === "ana";
     case "Waiting on customer": return c.status === "Waiting on customer";
     case "Waiting on unit": return c.status === "Waiting on unit";
+    case "Waiting on outside party": return c.status === "Waiting on outside party";
     case "Repeat contacts": return isOpen(c) && !!c.repeat;
     case "Fraud and distress": return isOpen(c) && !!c.fraud;
     case "All open": return isOpen(c);
@@ -196,18 +199,15 @@ export function CustomerRail({ s, c }: { s: Store; c: CaseT }) {
           <dt>Category</dt><dd>{c.category}</dd><dt>Unit</dt><dd>{c.unit}</dd>
           <dt>Opened</dt><dd>{fmtTime(c.opened)}</dd><dt>Language</dt><dd>{c.language}</dd>
           <dt>Linked cases</dt><dd>{c.dupOf ? c.dupOf : s.cases.filter((x) => x.customerId === c.customerId && x.id !== c.id).length || "None"}</dd>
+          <dt>Bank ticket</dt><dd className="mono">{SYNC_FAIL_IDS.includes(c.id) ? "Not synced yet" : crmRef(c.id)}</dd>
         </dl>
       </div>
+      <KnowledgePanel s={s} c={c} />
     </>
   );
 }
 
 // ---------------------------------------------------------------- case view
-const TEMPLATES = [
-  { name: "Acknowledge the request", text: "Thank you for contacting Land Bank. We have received your request and will update you within the deadline." },
-  { name: "Ask for a valid ID", text: "To protect your account, please send a clear photo of a valid ID. Never share your PIN or one-time password with anyone." },
-  { name: "Close the conversation", text: "We are glad we could help. If you need anything else, reply here and we will be happy to assist." },
-];
 const TABS = ["Conversation", "How the AI handled it", "Activity and time", "Files and links"] as const;
 type Tab = (typeof TABS)[number];
 const STATUSES: Status[] = ["New", "Open", "Waiting on customer", "Waiting on unit", "Resolved"];
@@ -265,6 +265,9 @@ function CaseView({ s, c, single, onBack, prevId, nextId, onCustomer, drawer, cl
   const [rnote, setRnote] = useState("");
   const [root, setRoot] = useState(ROOTS[0]);
   const [notify, setNotify] = useState(true);
+  const [confirm, setConfirm] = useState<"waiting" | "confirmed" | "quiet">("waiting");
+  const inc = incidentOf(c.id);
+  const syncFailed = SYNC_FAIL_IDS.includes(c.id);
 
   const conv = [
     ...c.messages.map((m) => ({ at: m.at, kind: "msg" as const, m })),
@@ -274,6 +277,8 @@ function CaseView({ s, c, single, onBack, prevId, nextId, onCustomer, drawer, cl
   const activity = [
     { at: c.opened, text: `Case opened from ${CHANNEL_LABEL[c.channel]} by ${agentOf(c)}` },
     { at: c.opened + 4000, text: `Routed to the ${c.unit} unit. Deadline ${fmtTime(c.due)}` },
+    { at: c.opened + 9000, text: syncFailed ? "Could not reach the bank's CRM. Retrying, then waiting for a person" : `Synced to the bank's CRM, ticket ${crmRef(c.id)}` },
+    ...(c.referral ? [{ at: c.referral.sent, text: `Referred to ${c.referral.party}, their reference ${c.referral.ref}` }] : []),
     ...(c.assignee ? [{ at: c.opened + 300000, text: `Assigned to ${staffName(c.assignee)}` }] : []),
     ...(s.activity[c.id] ?? []),
   ].sort((a, b) => b.at - a.at);
@@ -300,6 +305,7 @@ function CaseView({ s, c, single, onBack, prevId, nextId, onCustomer, drawer, cl
           </Popover>
           <PriorityPill p={c.priority} />
           {c.fraud && <Pill tone="neg" icon="shield">Fraud lane</Pill>}
+          {syncFailed ? <button className="pillbtn" onClick={() => s.go("/integrations")} title="Open Integrations"><Pill tone="warn" icon="refresh">Not in the bank's CRM yet</Pill></button> : <Pill icon="refresh">Bank CRM {crmRef(c.id)}</Pill>}
           <span className="sep" />
           <button className="link" onClick={() => s.go(`/customers/${cu.id}/${c.id}`)}>{cu.name}</button>
           {!wide && <button className="btn g sm only-narrow" onClick={onCustomer}><Icon n="user" s={14} />Details</button>}
@@ -316,6 +322,8 @@ function CaseView({ s, c, single, onBack, prevId, nextId, onCustomer, drawer, cl
                 <MenuItem icon="note" onClick={() => { focusComposer("note"); close(); }}>Add a private note</MenuItem>
                 <h5>Endorse to a unit</h5>
                 {UNITS.filter((u) => u !== c.unit).map((u) => <MenuItem key={u} icon="right" onClick={() => { s.endorse(c.id, u); close(); }}>{u}</MenuItem>)}
+                <h5>Refer to an outside party</h5>
+                {OUTSIDE_PARTIES.slice(0, 4).map((u) => <MenuItem key={u} icon="external" onClick={() => { s.refer(c.id, u); close(); }}>{u}</MenuItem>)}
                 <h5>More</h5>
                 <MenuItem icon="clock" onClick={() => { setTab("Activity and time"); close(); }}>Log time</MenuItem>
                 {c.status === "Resolved" ? <MenuItem icon="refresh" onClick={() => { s.reopen(c.id); close(); }}>Reopen case</MenuItem> : null}
@@ -338,6 +346,9 @@ function CaseView({ s, c, single, onBack, prevId, nextId, onCustomer, drawer, cl
             {OUTER.map((o, i) => <i key={o} className={i < c.stage ? "d" : i === c.stage ? (c.aiWorking ? "a" : "n") : ""} title={o} />)}
           </div>
         </div>
+        {c.status === "Waiting on outside party" && c.referral && <div className="bannr info"><Icon n="external" s={16} /><span>With <b>{c.referral.party}</b>, their reference <span className="mono">{c.referral.ref}</span>. Answer expected {fmtTime(c.referral.expected)}. The customer has been told the date.</span><span className="sp"><button className="btn sm p" onClick={() => s.referralDone(c.id)}>They answered</button></span></div>}
+        {inc && isOpen(c) && <div className="bannr warn"><Icon n="alert" s={16} /><span>Part of incident <b>{inc.id}</b>: {inc.title}. Use the incident wording so every customer hears the same thing.</span><span className="sp"><button className="btn sm" onClick={() => s.go("/insights/risk")}>Incident board</button></span></div>}
+        {syncFailed && isOpen(c) && <div className="bannr warn"><Icon n="alert" s={16} /><span>This case is not in the bank's CRM yet. Work it as normal. It syncs when someone retries it.</span><span className="sp"><button className="btn sm" onClick={() => s.go("/integrations")}>Open Integrations</button></span></div>}
         {stale && <div className="bannr warn"><Icon n="alert" s={16} />Bank data is {Math.round(c.crmSyncMin / 60)} hours old and may have changed. Refresh before you approve.<span className="sp"><button className="btn sm" onClick={() => s.refreshCrm(c.id)}><Icon n="refresh" s={14} />Refresh</button></span></div>}
         {dupOpen && c.dupOf && <div className="bannr info"><Icon n="link" s={16} />Same issue as <button className="link" onClick={() => s.go(`/inbox/${c.dupOf}`)}>{c.dupOf}</button>, which is open. Join it or keep this one separate.<span className="sp"><button className="btn sm p" onClick={() => s.decideDup(c.id, true)}>Join case</button><button className="btn sm" onClick={() => s.decideDup(c.id, false)}>Keep separate</button></span></div>}
         <div className="sum">
@@ -410,7 +421,9 @@ function CaseView({ s, c, single, onBack, prevId, nextId, onCustomer, drawer, cl
           )}
 
           {c.resolution && tab === "Conversation" && (
-            <div className="resbox"><Icon n="check" s={16} /><div className="grow"><b>Resolved {fmtTime(c.resolution.at)}</b><span>{c.resolution.note} Root cause: {c.resolution.root}. {c.resolution.notified ? "Customer told." : "Customer not told."}</span></div><button className="btn sm" onClick={() => s.reopen(c.id)}>Reopen</button></div>
+            <div className="resbox"><Icon n="check" s={16} /><div className="grow"><b>Resolved {fmtTime(c.resolution.at)}</b><span>{c.resolution.note} Root cause: {c.resolution.root}. {c.resolution.notified ? "Customer told." : "Customer not told."}{" "}
+              {c.resolution.confirm === "confirmed" ? (c.resolution.csat ? `Customer confirmed. Satisfaction ${c.resolution.csat} out of 5.` : "Customer confirmed. Satisfaction survey sent, no answer yet.") : "Waiting for the customer to confirm. Closes by itself after 3 quiet days."}</span></div>
+              {c.resolution.confirm !== "confirmed" && <button className="btn sm p" onClick={() => s.confirmClose(c.id)}>Customer confirmed</button>}<button className="btn sm" onClick={() => s.reopen(c.id)}>Reopen</button></div>
           )}
           {tab === "Activity and time" && (
             <div style={{ paddingTop: 12, maxWidth: 680 }}>
@@ -484,7 +497,7 @@ function CaseView({ s, c, single, onBack, prevId, nextId, onCustomer, drawer, cl
               <div className="cbot">
                 <button className="icb" aria-label="Attach a file" onClick={() => s.toast("Attachments are not part of the prototype")}><Icon n="clip" s={16} /></button>
                 <Popover width={290} button={({ toggle, ref }) => <button ref={ref} className="icb" aria-label="Insert a template" onClick={toggle}><Icon n="note" s={16} /></button>}>
-                  {(close) => <><h5>Approved templates</h5>{TEMPLATES.map((tp) => <MenuItem key={tp.name} onClick={() => { setText(tp.text); close(); }}>{tp.name}</MenuItem>)}</>}
+                  {(close) => <><h5>Approved templates</h5>{TEMPLATES.filter((x) => x.status === "Approved" && x.lang === "English").map((tp) => <MenuItem key={tp.name} onClick={() => { setText(tp.text); close(); }}>{tp.name}</MenuItem>)}</>}
                 </Popover>
                 <span className="via">{c.language.split(",")[0]}</span>
                 <span className="sp">
@@ -508,12 +521,17 @@ function CaseView({ s, c, single, onBack, prevId, nextId, onCustomer, drawer, cl
 
       {resolving && (
         <Sheet title="Resolve the case" sub={`${c.id} · ${c.subject}`} onClose={() => setResolving(false)}
-          footer={<><span className="sp" /><button className="btn" onClick={() => setResolving(false)}>Cancel</button><button className="btn p" disabled={!rnote.trim()} onClick={() => { s.resolve(c.id, rnote.trim(), root, notify); setRnote(""); setResolving(false); }}><Icon n="check" s={16} />Resolve case</button></>}>
+          footer={<><span className="sp" /><button className="btn" onClick={() => setResolving(false)}>Cancel</button><button className="btn p" disabled={!rnote.trim()} onClick={() => { s.resolve(c.id, rnote.trim(), root, notify, confirm); setRnote(""); setResolving(false); }}><Icon n="check" s={16} />Mark resolved</button></>}>
           <div className="form">
             <div className="field"><label htmlFor="rn">What was done</label><textarea id="rn" className="textarea" rows={4} value={rnote} onChange={(e) => setRnote(e.target.value)} placeholder="For example: Transfer traced and credited back on 23 Nov" /></div>
             <div className="field"><label htmlFor="rr">Root cause</label><select id="rr" className="select" value={root} onChange={(e) => setRoot(e.target.value)}>{ROOTS.map((r) => <option key={r}>{r}</option>)}</select></div>
             <label className="check"><input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />Tell the customer on {CHANNEL_LABEL[c.channel]} from the approved template</label>
-            <p className="hint">The case closes when the customer confirms, or after the quiet period the bank sets. A new reply reopens it.</p>
+            <fieldset className="radios"><legend>Has the customer confirmed the outcome?</legend>
+              {([["waiting", "Not yet. Ask them to confirm.", "The case shows as resolved and closes for good when they confirm, or after 3 quiet days."], ["confirmed", "Yes, they confirmed on this contact or a call.", "The case closes now and the satisfaction survey goes out."], ["quiet", "Close it after the quiet period.", "Use for cases the customer cannot answer, such as a closed account."]] as const).map(([k, t, d]) => (
+                <label key={k} className="rad"><input type="radio" name="cf" checked={confirm === k} onChange={() => setConfirm(k)} /><span><b>{t}</b><small>{d}</small></span></label>
+              ))}
+            </fieldset>
+            <p className="hint">A new reply from the customer reopens the case.</p>
           </div>
         </Sheet>
       )}
